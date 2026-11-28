@@ -146,6 +146,10 @@ KOPIA=/absolute/path/to/verified-linux-x86_64-kopia \
 
 设备上的服务日志可先查看 `/var/apps/cangzhou/var/server.log`；任务的 Kopia 日志位于应用私有目录下 `jobs/<任务编号>/logs/cli-logs/`。反馈问题时，请提供版本、操作步骤和错误现象，并先从日志和截图中移除地址、账号、密码及令牌。
 
+## 许可证
+
+藏舟采用 [MIT 许可证](LICENSE)。第三方组件使用其各自的许可证，包括 [Kopia 的 Apache 2.0 许可证](package/app/KOPIA-LICENSE)及 `core/vendor/` 中依赖附带的许可证。
+
 ## 参考
 
 - [Kopia 文档：仓库和连接方式](https://kopia.io/docs/repositories/)
