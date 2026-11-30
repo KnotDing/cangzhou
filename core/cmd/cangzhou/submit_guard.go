@@ -11,11 +11,15 @@ const submitGuardJS = `"use strict";
     buttons.forEach(button => { button.disabled = false; });
     locked.delete(form);
     delete form.dataset.submitting;
+    const status = form.querySelector("[data-delete-progress]");
+    if (status) status.hidden = true;
   }
   function lock(form) {
     form.dataset.submitting = "true";
     const buttons = Array.from(form.querySelectorAll('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]')).filter(button => !button.disabled);
     locked.set(form, buttons);
+    const status = form.querySelector("[data-delete-progress]");
+    if (status) status.hidden = false;
     // Let the browser first construct the native form submission, including the submitter.
     setTimeout(() => { if (locked.has(form)) buttons.forEach(button => { button.disabled = true; }); }, 0);
   }
