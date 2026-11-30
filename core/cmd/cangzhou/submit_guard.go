@@ -13,6 +13,8 @@ const submitGuardJS = `"use strict";
     delete form.dataset.submitting;
     const status = form.querySelector("[data-delete-progress]");
     if (status) status.hidden = true;
+    const cancel = form.querySelector("[data-delete-cancel]");
+    if (cancel) { cancel.removeAttribute("aria-disabled"); cancel.removeAttribute("tabindex"); }
   }
   function lock(form) {
     form.dataset.submitting = "true";
@@ -20,6 +22,8 @@ const submitGuardJS = `"use strict";
     locked.set(form, buttons);
     const status = form.querySelector("[data-delete-progress]");
     if (status) status.hidden = false;
+    const cancel = form.querySelector("[data-delete-cancel]");
+    if (cancel) { cancel.setAttribute("aria-disabled", "true"); cancel.tabIndex = -1; }
     // Let the browser first construct the native form submission, including the submitter.
     setTimeout(() => { if (locked.has(form)) buttons.forEach(button => { button.disabled = true; }); }, 0);
   }
@@ -56,6 +60,9 @@ const submitGuardJS = `"use strict";
       return;
     }
     lock(form);
+  });
+  document.addEventListener("click", event => {
+    if (event.target instanceof Element && event.target.closest('[data-delete-cancel][aria-disabled="true"]')) event.preventDefault();
   });
   window.addEventListener("pageshow", () => { for (const form of locked.keys()) unlock(form); });
 })();`
