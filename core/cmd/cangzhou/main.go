@@ -34,6 +34,8 @@ type Config struct {
 	URL, User, WebDAVPassword, RepoPassword, Source string
 	IntervalHours                                   int
 	UploadLimitKiB                                  int
+	RetentionCount, RetentionDays                   int
+	RetentionError                                  string
 	effectiveUploadKiB                              int
 	Next                                            time.Time
 	InsecureTLS                                     bool
@@ -58,11 +60,15 @@ type DAVConfig struct {
 	InsecureTLS                                        bool
 }
 type Snapshot struct {
-	ID               string    `json:"id"`
-	IncompleteReason string    `json:"incompleteReason"`
-	Start            time.Time `json:"startTime"`
+	ID               string            `json:"id"`
+	IncompleteReason string            `json:"incomplete"`
+	Start            time.Time         `json:"startTime"`
+	Tags             map[string]string `json:"tags"`
+	Pins             []string          `json:"pins"`
 	Source           struct {
 		Path string `json:"path"`
+		Host string `json:"host"`
+		User string `json:"userName"`
 	} `json:"source"`
 	Root struct {
 		Obj     string `json:"obj"`
@@ -236,7 +242,7 @@ func (a *App) visibleMessageLocked(scope, job string) string {
 	if a.messageScope != scope {
 		return ""
 	}
-	if scope == "task" && job != "" && a.messageJob != job {
+	if (scope == "task" || scope == "snapshots") && job != "" && a.messageJob != job {
 		return ""
 	}
 	return a.message
@@ -251,6 +257,8 @@ func activityScope(activity string) string {
 		return "offline"
 	case "导入设置":
 		return "export"
+	case "固定快照", "取消固定快照", "删除快照":
+		return "snapshots"
 	default:
 		return "task"
 	}
@@ -368,7 +376,7 @@ func (a *App) startBackupWithTrigger(id, trigger string) error {
 	go func() {
 		defer a.wg.Done()
 		defer cancel()
-		out, err := a.runWithProgress(ctx, cfg, func(line string) { a.updateBackupProgress(id, line) }, "snapshot", "create", "--json", "--progress", "--fail-fast", "--", check.Path)
+		out, err := a.runWithProgress(ctx, cfg, func(line string) { a.updateBackupProgress(id, line) }, "snapshot", "create", "--json", "--progress", "--fail-fast", "--tags", "cangzhoujob:"+cfg.ID, "--", check.Path)
 		a.mu.Lock()
 		requested := a.backupCancelRequested
 		a.backupCancel = nil
@@ -402,11 +410,15 @@ func (a *App) startBackupWithTrigger(id, trigger string) error {
 		if status != "success" {
 			msg = "任务「" + cfg.Name + "」" + statusLabel(status) + "：" + detail
 		}
+		stateSaved := true
 		a.mu.Lock()
 		if i, j, ok := a.find(id); ok {
 			a.jobs[i].LastFinished = time.Now()
 			a.jobs[i].LastStatus = status
 			a.jobs[i].LastError = detail
+			if status == "success" && (cfg.RetentionCount > 0 || cfg.RetentionDays > 0) {
+				a.jobs[i].RetentionError = "快照清理尚未完成；服务中断后会在下次成功备份时重试。"
+			}
 			if n := len(a.jobs[i].History); n > 0 && a.jobs[i].History[n-1].Started.Equal(now) {
 				r := &a.jobs[i].History[n-1]
 				r.Finished, r.Status, r.Error = a.jobs[i].LastFinished, status, detail
@@ -418,11 +430,34 @@ func (a *App) startBackupWithTrigger(id, trigger string) error {
 				a.jobs[i].Next = time.Now().Add(time.Duration(j.IntervalHours) * time.Hour)
 			}
 			if e := a.save(); e != nil {
+				stateSaved = false
 				msg += "；保存运行记录失败：" + e.Error()
 			}
+		} else {
+			stateSaved = false
 		}
 		a.mu.Unlock()
 		if status == "success" {
+			var created Snapshot
+			_ = json.Unmarshal(out, &created)
+			var retentionErr error
+			if stateSaved {
+				retentionErr = a.applyRetention(cfg, check.Path, created.ID)
+			} else if cfg.RetentionCount > 0 || cfg.RetentionDays > 0 {
+				retentionErr = errors.New("运行状态未能保存，未执行清理")
+			}
+			a.mu.Lock()
+			if i, _, ok := a.find(id); ok {
+				a.jobs[i].RetentionError = ""
+				if retentionErr != nil {
+					a.jobs[i].RetentionError = retentionErr.Error()
+					msg += "；快照清理失败：" + retentionErr.Error()
+				}
+				if e := a.save(); e != nil {
+					msg += "；保存清理状态失败：" + e.Error()
+				}
+			}
+			a.mu.Unlock()
 			if e := a.refreshSizeAfterBackup(cfg); e != nil {
 				msg += "；仓库大小统计失败：" + e.Error()
 			}
@@ -500,12 +535,16 @@ func (a *App) snapshots(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	a.mu.Lock()
+	message := a.visibleMessageLocked("snapshots", id)
+	a.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = snapPage.Execute(w, struct {
 		Snapshots []Snapshot
 		CSRF      string
 		Job       Config
-	}{s, a.csrf, cfg})
+		Message   string
+	}{s, a.csrf, cfg, message})
 }
 func (a *App) browse(w http.ResponseWriter, r *http.Request) {
 	a.browseSnapshot(w, r, false)
@@ -698,6 +737,11 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 400)
 		return
 	}
+	count, days, e := parseRetention(r.PostForm.Get("retention_count"), r.PostForm.Get("retention_days"))
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
 	pw := r.PostForm.Get("repo_password")
 	if len(pw) < 12 {
 		http.Error(w, "仓库密码至少 12 位", 400)
@@ -763,7 +807,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 			target = localPath
 		}
 	}
-	cfg := Config{ID: random(8), Name: name, DAVID: davID, TargetPath: targetPath, LocalPath: localPath, URL: target, User: dav.User, WebDAVPassword: dav.Password, RepoPassword: pw, Source: source.Path, IntervalHours: hours, UploadLimitKiB: limit, TrackingSince: time.Now(), InsecureTLS: dav.InsecureTLS}
+	cfg := Config{ID: random(8), Name: name, DAVID: davID, TargetPath: targetPath, LocalPath: localPath, URL: target, User: dav.User, WebDAVPassword: dav.Password, RepoPassword: pw, Source: source.Path, IntervalHours: hours, UploadLimitKiB: limit, RetentionCount: count, RetentionDays: days, TrackingSince: time.Now(), InsecureTLS: dav.InsecureTLS}
 	a.mu.Lock()
 	a.setMessageLocked("task", "", "正在连接仓库，请稍候；连接完成后会自动更新。")
 	a.mu.Unlock()
@@ -835,6 +879,11 @@ func (a *App) job(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 400)
 		return
 	}
+	count, days, e := parseRetention(r.PostForm.Get("retention_count"), r.PostForm.Get("retention_days"))
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
 	name := strings.TrimSpace(r.PostForm.Get("name"))
 	if name == "" || len(name) > 120 {
 		http.Error(w, "请输入任务名称", 400)
@@ -861,6 +910,7 @@ func (a *App) job(w http.ResponseWriter, r *http.Request) {
 	a.jobs[i].Source = c.Path
 	a.jobs[i].IntervalHours = hours
 	a.jobs[i].UploadLimitKiB = limit
+	a.jobs[i].RetentionCount, a.jobs[i].RetentionDays = count, days
 	if hours > 0 {
 		a.jobs[i].Next = time.Now().Add(time.Duration(hours) * time.Hour)
 	} else {
@@ -1249,6 +1299,8 @@ func main() {
 	m.HandleFunc("/pause", a.auth(a.pause))
 	m.HandleFunc("/backup/cancel", a.auth(a.cancelBackup))
 	m.HandleFunc("/snapshots", a.auth(a.snapshots))
+	m.HandleFunc("/snapshots/pin", a.auth(a.pinSnapshot))
+	m.HandleFunc("/snapshots/delete", a.auth(a.deleteSnapshot))
 	m.HandleFunc("/history", a.auth(a.backupHistory))
 	m.HandleFunc("/browse", a.auth(a.browse))
 	m.HandleFunc("/restore", a.auth(a.restore))

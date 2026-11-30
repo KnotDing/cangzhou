@@ -86,7 +86,7 @@ func (a *App) importSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	seen = map[string]bool{}
 	for _, x := range d.Jobs {
-		if !validJobID.MatchString(x.ID) || seen[x.ID] || strings.TrimSpace(x.Name) == "" || len(x.Name) > 120 || !filepath.IsAbs(x.Source) || (x.LocalPath != "" && !filepath.IsAbs(x.LocalPath)) || x.IntervalHours < 0 || x.IntervalHours > 720 || x.UploadLimitKiB < 0 || x.UploadLimitKiB > maxUploadKiB {
+		if !validJobID.MatchString(x.ID) || seen[x.ID] || strings.TrimSpace(x.Name) == "" || len(x.Name) > 120 || !filepath.IsAbs(x.Source) || (x.LocalPath != "" && !filepath.IsAbs(x.LocalPath)) || x.IntervalHours < 0 || x.IntervalHours > 720 || x.UploadLimitKiB < 0 || x.UploadLimitKiB > maxUploadKiB || x.RetentionCount < 0 || x.RetentionCount > maxRetentionCount || x.RetentionDays < 0 || x.RetentionDays > maxRetentionDays {
 			http.Error(w, "任务配置无效或编号重复", 400)
 			return
 		}
@@ -216,7 +216,7 @@ func (a *App) applyImport(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		jobs = append(jobs, Config{ID: j.ID, Name: j.Name, DAVID: d.ID, TargetPath: j.TargetPath, LocalPath: localPath, URL: target, User: d.User, WebDAVPassword: d.Password, RepoPassword: pw, Source: j.Source, IntervalHours: j.IntervalHours, UploadLimitKiB: j.UploadLimitKiB, Paused: j.Paused, InsecureTLS: d.InsecureTLS, ConnectionID: random(8)})
+		jobs = append(jobs, Config{ID: j.ID, Name: j.Name, DAVID: d.ID, TargetPath: j.TargetPath, LocalPath: localPath, URL: target, User: d.User, WebDAVPassword: d.Password, RepoPassword: pw, Source: j.Source, IntervalHours: j.IntervalHours, UploadLimitKiB: j.UploadLimitKiB, RetentionCount: j.RetentionCount, RetentionDays: j.RetentionDays, Paused: j.Paused, InsecureTLS: d.InsecureTLS, ConnectionID: random(8)})
 	}
 	a.wg.Add(1)
 	go a.connectImported(newDAV, jobs, skipped, davMap, r.PostForm.Get("import_global_limit") == "yes", doc.GlobalUploadKiB)
