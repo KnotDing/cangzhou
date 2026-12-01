@@ -12,6 +12,8 @@
 
 藏舟运行在源飞牛设备上，将选定目录备份到本地目录或 WebDAV、SFTP 远程仓库。它使用 Kopia 创建加密快照，并提供备份计划、历史记录、文件浏览和恢复界面。
 
+本项目已被 [fnos-apps](https://github.com/conversun/fnos-apps) 收录。
+
 ![藏舟备份概览](docs/images/0.4.8/overview.png)
 
 <p align="center"><sub>备份概览 · 截图使用模拟数据，来自 0.4.8，界面以实际版本为准</sub></p>

@@ -21,6 +21,6 @@ GitHub 和 Gitea 分别运行各自工作流，默认分支为 `main`。向 `mai
 3. 在 `releases/<版本>/prerelease` 放置标记文件时，两端将发布标记为测试版；没有该文件时发布正式版。GitHub 标签工作流测试、构建并发布 FPK 和校验文件。源码归档由平台提供。也可手动运行该工作流并指定已有标签；它不会替你创建标签。
 4. Gitea 优先等待 GitHub 的同标签发布，确认两端标签提交一致并核验 SHA-256 后镜像资产。若 GitHub 尚不可用，Gitea 会运行测试并独立构建；如果明确检测到两端标签指向不同提交，则拒绝发布。
 
-Gitea 发布使用工作流内置的 `GITEA_TOKEN`；公开 GitHub 资产不需要额外令牌。Gitea runner 必须具备可用的 `ubuntu-latest` 标签，并能够访问 Go、GitHub 和飞牛工具下载地址。实际 token 权限和 runner 配置仍取决于服务端设置。Gitea 重试发布时，已有同名资产必须与本次文件校验一致；不一致时停止，不自动覆盖。
+Gitea 发布使用工作流内置的 `GITEA_TOKEN`。可在 Gitea 仓库 Actions secrets 中设置 `RELEASE_SOURCE_TOKEN`，用于认证访问 GitHub 的发布标签、发布信息和资产；使用只需读取该仓库内容的 GitHub 令牌。未设置时仍以匿名方式访问，可能受到 GitHub 速率限制。Gitea runner 必须具备可用的 `ubuntu-latest` 标签，并能够访问 Go、GitHub 和飞牛工具下载地址。实际 token 权限和 runner 配置仍取决于服务端设置。Gitea 重试发布时，已有同名资产必须与本次文件校验一致；不一致时停止，不自动覆盖。
 
 独立构建可能因构建环境和归档元数据产生不同字节；判断一致性应分别核验两端资产及其 `SHA256SUMS`，不能仅根据同名标签推断两端资产相同。推送标签后应检查两个平台的工作流、发布状态、资产和哈希；发布不等于设备已安装或验证。
