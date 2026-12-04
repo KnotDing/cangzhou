@@ -83,6 +83,8 @@ type Snapshot struct {
 }
 type App struct {
 	dir, kopia, csrf                                 string
+	mcpKeyHash                                       [32]byte
+	mcpKeyEnabled                                    bool
 	roots                                            []string
 	mu                                               sync.Mutex
 	jobs                                             []Config
@@ -1250,6 +1252,9 @@ func main() {
 	a := &App{dir: dir, kopia: filepath.Join(dest, "kopia"), csrf: random(24), roots: authority.Parse(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS")), ctx: ctx, cancel: cancel}
 	a.proxies = make(map[string]*davProxy)
 	a.proxyErrors = make(map[string]string)
+	if e := a.loadMCPKey(); e != nil {
+		log.Fatal("读取 MCP 密钥配置失败")
+	}
 	if e := a.loadJobs(); e != nil {
 		log.Fatal(e)
 	}
@@ -1267,6 +1272,9 @@ func main() {
 	}
 	m := http.NewServeMux()
 	m.HandleFunc("/", a.auth(a.home))
+	m.HandleFunc("/mcp", a.auth(a.mcp))
+	m.HandleFunc("/mcp/settings", a.auth(a.mcpSettings))
+	m.HandleFunc("/mcp/settings/save", a.auth(a.saveMCPSettings))
 	m.HandleFunc("/setup", a.auth(a.setup))
 	m.HandleFunc("/job", a.auth(a.job))
 	m.HandleFunc("/edit", a.auth(a.edit))

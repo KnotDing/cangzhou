@@ -165,3 +165,13 @@ KOPIA=/absolute/path/to/verified-linux-x86_64-kopia \
 
 - [Kopia 文档：仓库和连接方式](https://kopia.io/docs/repositories/)
 - [飞牛开放平台](https://developer.fnnas.com/)
+
+### MCP 接口
+
+藏舟提供 MCP Streamable HTTP 接口，地址为飞牛网关下的 `/app/cangzhou/mcp`，支持 MCP 版本 `2025-06-18`。MCP 客户端必须能通过飞牛网关完成管理员登录并携带该登录会话；应用继续校验网关 Unix socket 对端与管理员身份。接口不提供独立账号或 OAuth，也不能通过伪造身份请求头直接连接 socket。具体登录方式取决于飞牛网关和客户端，普通只支持静态 URL 的 MCP 客户端可能无法直接使用。
+
+在应用的“MCP 接口”页面设置独立密钥后，客户端每次请求均须携带 `Authorization: Bearer <密钥>`。密钥未设置或停用时接口不可用；更换后旧密钥立即失效。应用只保存密钥的 SHA-256 校验值，不能找回原密钥，也不会将其包含在设置导出中。请选择随机生成的高强度密钥，并使用 HTTPS 保护传输。此密钥不能替代飞牛网关登录。
+
+可用工具：`get_status`、`list_jobs`、`list_snapshots`、`start_backup`、`pause_job` 和 `resume_job`。涉及任务的工具使用 `job_id` 参数，可先用 `list_jobs` 获取。备份启动后通过 `get_status` 查询；暂停只影响后续调度，已运行的备份不会取消。快照查询与备份共用仓库操作锁，忙碌时会返回错误。工具不会返回保存的连接或仓库凭据。
+
+写操作还要求请求头 `X-Cangzhou-CSRF`，值可在同一管理员会话访问 `/app/cangzhou/?new=1` 后，从页面表单中 `name="csrf"` 的隐藏字段获取。服务重启后需要重新获取。登录会话和 CSRF 值均应保密，不要放入命令行参数、日志或共享配置。接口拒绝带 `Origin` 的浏览器请求，不支持浏览器直接调用；客户端需支持自定义请求头。该接口不提供任务创建、恢复或删除等其他操作。

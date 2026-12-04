@@ -106,12 +106,12 @@ func TestNotificationsStayWithRelatedPageAndTask(t *testing.T) {
 
 func TestWorkspaceIconsAreAccessibleAndDistinct(t *testing.T) {
 	html := navHeader("webdav")
-	for _, name := range []string{"overview", "recovery", "permissions", "tips", "remote", "limit", "export"} {
+	for _, name := range []string{"overview", "recovery", "permissions", "tips", "remote", "limit", "export", "mcp"} {
 		if !strings.Contains(html, `class="nav-icon icon-`+name+`" aria-hidden="true"`) {
 			t.Fatalf("missing icon %s", name)
 		}
 	}
-	if strings.Count(html, "<svg ") != 7 || !strings.Contains(html, `class="nav-item active" href="/app/cangzhou/webdav"`) {
+	if strings.Count(html, "<svg ") != 8 || !strings.Contains(html, `class="nav-item active" href="/app/cangzhou/webdav"`) {
 		t.Fatal("workspace icons or active navigation incorrect")
 	}
 }

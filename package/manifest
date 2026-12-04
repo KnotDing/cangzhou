@@ -1,5 +1,5 @@
 appname=cangzhou
-version=0.4.24
+version=0.4.25
 display_name=藏舟
 desc=基于 Kopia 的加密备份应用，支持将目录备份至本地、WebDAV 或 SFTP 仓库，并浏览和恢复快照。
 platform=x86
@@ -9,7 +9,7 @@ maintainer_url=https://github.com/KnotDing/cangzhou
 distributor=Knot
 distributor_url=https://github.com/KnotDing/cangzhou
 os_min_version=1.1.3100
-changelog=新增快照保留规则与管理，优化使用提示和导航。
+changelog=测试 MCP 接口及独立访问密钥。
 disable_authorization_path=false
 desktop_uidir=ui
 desktop_applaunchname=cangzhou.Application
