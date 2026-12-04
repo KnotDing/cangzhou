@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -68,7 +69,7 @@ func TestMCPLifecycle(t *testing.T) {
 		t.Fatalf("notification: %d %s", w.Code, w.Body.String())
 	}
 	w = mcpRequest(a, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, "", "", true)
-	if !strings.Contains(w.Body.String(), "start_backup") {
+	if !strings.Contains(w.Body.String(), "start_backup") || !strings.Contains(w.Body.String(), "browse_snapshot") || !strings.Contains(w.Body.String(), "snapshot_id") {
 		t.Fatalf("tools: %s", w.Body.String())
 	}
 	w = mcpRequest(a, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"start_backup","arguments":{}}}`, "token", "", true)
@@ -98,47 +99,75 @@ func TestMCPKeyLifecycle(t *testing.T) {
 	a := &App{dir: t.TempDir(), csrf: "csrf"}
 	req := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	if w := mcpRequest(a, req, "", "", true); w.Code != 401 {
-		t.Fatalf("disabled key: %d", w.Code)
+		t.Fatal("disabled key accepted")
 	}
-	save := func(action, key, csrf string) *httptest.ResponseRecorder {
-		values := url.Values{"csrf": {csrf}, "action": {action}, "key": {key}}
+	save := func(action, csrf string) *httptest.ResponseRecorder {
+		values := url.Values{"csrf": {csrf}, "action": {action}}
 		r := httptest.NewRequest("POST", "/mcp/settings/save", strings.NewReader(values.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("X-Trim-Userid", "1")
 		w := httptest.NewRecorder()
 		a.saveMCPSettings(w, r)
 		return w
 	}
-	if w := save("save", testMCPKey, "bad"); w.Code != 400 || a.mcpKeyEnabled {
+	show := func(user string) string {
+		r := httptest.NewRequest("GET", "/mcp/settings", nil)
+		r.Header.Set("X-Trim-Userid", user)
+		w := httptest.NewRecorder()
+		a.mcpSettings(w, r)
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("settings response invalid")
+		}
+		return w.Body.String()
+	}
+	if w := save("generate", "bad"); w.Code != 400 || a.mcpKeyEnabled {
 		t.Fatal("invalid csrf accepted")
 	}
-	if w := save("save", "short", "csrf"); w.Code != 400 || a.mcpKeyEnabled {
-		t.Fatal("weak length accepted")
+	if w := save("save", "csrf"); w.Code != 400 || a.mcpKeyEnabled {
+		t.Fatal("manual key accepted")
 	}
-	if w := save("save", testMCPKey, "csrf"); w.Code != 303 {
-		t.Fatalf("save: %d", w.Code)
+	if w := save("generate", "csrf"); w.Code != 303 {
+		t.Fatal("generate failed")
 	}
-	if w := mcpRequest(a, req, "", "", true); w.Code != 200 {
-		t.Fatalf("key rejected: %d", w.Code)
+	if strings.Contains(show("2"), `id="mcp-key"`) {
+		t.Fatal("key leaked to another user")
+	}
+	html := show("1")
+	match := regexp.MustCompile(`id="mcp-key" type="text" value="([0-9a-f]{64})"`).FindStringSubmatch(html)
+	if len(match) != 2 {
+		t.Fatal("generated key not shown")
+	}
+	key := match[1]
+	if strings.Contains(show("1"), key) {
+		t.Fatal("key shown twice")
 	}
 	stored, err := os.ReadFile(filepath.Join(a.dir, "mcp-key.sha256"))
-	if err != nil || strings.Contains(string(stored), testMCPKey) {
+	if err != nil || strings.Contains(string(stored), key) {
 		t.Fatal("key stored in plaintext")
 	}
-	restored := &App{dir: a.dir}
-	if err := restored.loadMCPKey(); err != nil {
-		t.Fatal(err)
+	authenticate := func(app *App, token string) int {
+		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(req))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		app.serveMCP(w, r, false)
+		return w.Code
 	}
-	if w := mcpRequest(restored, req, "", "", true); w.Code != 200 {
+	if authenticate(a, key) != 200 {
+		t.Fatal("generated key rejected")
+	}
+	restored := &App{dir: a.dir}
+	if err := restored.loadMCPKey(); err != nil || authenticate(restored, key) != 200 {
 		t.Fatal("key lost on restart")
 	}
-	if w := save("save", strings.Repeat("b", 32), "csrf"); w.Code != 303 {
+	if w := save("generate", "csrf"); w.Code != 303 || authenticate(a, key) != 401 {
 		t.Fatal("rotation failed")
 	}
-	if w := mcpRequest(a, req, "", "", true); w.Code != 401 {
-		t.Fatal("old key accepted")
-	}
-	if w := save("disable", "", "csrf"); w.Code != 303 {
+	if w := save("disable", "csrf"); w.Code != 303 {
 		t.Fatal("disable failed")
+	}
+	if strings.Contains(show("1"), `id="mcp-key"`) {
+		t.Fatal("disabled key displayed")
 	}
 	restored = &App{dir: a.dir}
 	if err := restored.loadMCPKey(); err != nil || restored.mcpKeyEnabled {
@@ -156,5 +185,15 @@ func TestMCPKeySaveFailurePreservesKey(t *testing.T) {
 	a.saveMCPSettings(w, r)
 	if w.Code != 500 || !a.mcpKeyEnabled {
 		t.Fatal("failed save changed key")
+	}
+	previous := a.mcpKeyHash
+	form.Set("action", "generate")
+	r = httptest.NewRequest("POST", "/mcp/settings/save", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("X-Trim-Userid", "1")
+	w = httptest.NewRecorder()
+	a.saveMCPSettings(w, r)
+	if w.Code != 500 || !a.mcpKeyEnabled || a.mcpKeyHash != previous || len(a.mcpPendingKeys) != 0 {
+		t.Fatal("failed generation changed existing key")
 	}
 }

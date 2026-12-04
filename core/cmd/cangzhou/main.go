@@ -85,6 +85,12 @@ type App struct {
 	dir, kopia, csrf                                 string
 	mcpKeyHash                                       [32]byte
 	mcpKeyEnabled                                    bool
+	mcpPendingKeys                                   map[string]*mcpPendingKey
+	mcpListenMu                                      sync.Mutex
+	mcpListenConfig                                  mcpListenerConfig
+	mcpServer                                        *http.Server
+	mcpListener                                      net.Listener
+	mcpListenError                                   string
 	roots                                            []string
 	mu                                               sync.Mutex
 	jobs                                             []Config
@@ -1275,6 +1281,7 @@ func main() {
 	m.HandleFunc("/mcp", a.auth(a.mcp))
 	m.HandleFunc("/mcp/settings", a.auth(a.mcpSettings))
 	m.HandleFunc("/mcp/settings/save", a.auth(a.saveMCPSettings))
+	m.HandleFunc("/mcp/settings/listener", a.auth(a.saveMCPListener))
 	m.HandleFunc("/setup", a.auth(a.setup))
 	m.HandleFunc("/job", a.auth(a.job))
 	m.HandleFunc("/edit", a.auth(a.edit))
@@ -1357,6 +1364,9 @@ func main() {
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, peerKey{}, trustworthyPeer(c))
 	}}
+	if e := a.loadMCPListener(); e != nil {
+		log.Printf("MCP 监听启动失败: %v", e)
+	}
 	go a.scheduler()
 	go func() {
 		if e := srv.Serve(listener); e != nil && !errors.Is(e, http.ErrServerClosed) {
@@ -1375,6 +1385,7 @@ func main() {
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel2()
 	_ = srv.Shutdown(ctx2)
+	a.stopMCPListener()
 	a.wg.Wait()
 	_, _ = io.WriteString(os.Stdout, "藏舟已停止\n")
 }
